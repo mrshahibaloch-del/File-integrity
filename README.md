@@ -1,0 +1,120 @@
+# FileGuard
+
+FileGuard is a Flask-based file integrity monitoring website. It lets you select files and folders, save SHA-256 baselines, and scan them later for modifications, missing items, or newly created files and folders.
+
+FileGuard is intended for local use and information-security coursework. It stores file paths, hashes, and scan history in SQLite; it does not upload, modify, or delete monitored file contents.
+
+## Features
+
+- Dashboard with live monitoring totals and recent scan activity.
+- Individual file and recursive folder monitoring.
+- Chunk-based SHA-256 hashing that does not load whole files into memory.
+- Detection of unchanged, modified, missing, and new files; new folders and their contents are detected recursively.
+- New discoveries stay marked `NEW` until you explicitly update the baseline.
+- SQLite scan history with per-item details.
+- Responsive interface with persistent light and dark themes.
+- Local file paths are scanned only after the user selects them; FileGuard does not scan the whole computer.
+
+## Technology
+
+- Python 3.9+
+- Flask
+- HTML5, CSS3, and vanilla JavaScript
+- SQLite (`sqlite3`)
+- SHA-256 (`hashlib`)
+
+The only third-party Python dependency is Flask, listed in [requirements.txt](./requirements.txt). SQLite, hashing, and the test runner use Python's standard library.
+
+## Installation and local use
+
+Create and activate a virtual environment from the project directory.
+
+**Windows PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS/Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Install dependencies and run the website:
+
+```text
+pip install -r requirements.txt
+python app.py
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser. The app binds to loopback by default. If port 5000 is already occupied, stop the other local service and retry; FileGuard will not silently switch ports.
+
+By default, the SQLite database is `instance/fileguard.db`. This local database is excluded from Git so your scan history and monitored paths are not uploaded; keep it on your machine and back it up separately if needed. To choose another persistent location, configure `FILEGUARD_DATABASE`. For production, set `FILEGUARD_ENV=production` and provide a private, persistent `FILEGUARD_SECRET_KEY`; production startup fails if the key is missing. Do not commit `.env` files or secrets.
+
+### Adding monitored locations
+
+On **Monitor Files**, enter the full path of a file or folder on the machine running FileGuard. Adding a folder saves the initial recursive file and folder inventory. The app never automatically replaces the original hashes: use **Update Baseline** only when you intend to accept current changes.
+
+### How integrity monitoring works
+
+1. When a file is added or a folder baseline is recorded, FileGuard reads files in chunks and calculates a SHA-256 digest with Python's `hashlib`.
+2. The initial digests and file inventory are saved in SQLite. Folder inventory tracks relative paths, including subfolders.
+3. Each scan re-hashes accessible files and compares their current digests and locations against the saved inventory.
+4. Matching hashes are `UNCHANGED`; different hashes are `MODIFIED`; absent baseline items are `MISSING`; and items newly found under a monitored folder are `NEW`.
+5. Scan summaries and item-level results are stored in SQLite and can be revisited in Scan History.
+6. Newly detected items remain `NEW` on subsequent scans until you explicitly update the baseline.
+
+Unreadable items are reported as errors and do not silently replace baseline records. Symbolic links are skipped during recursive folder scans.
+
+## Tests
+
+Run the workflow tests with:
+
+```text
+python -m unittest discover -s tests -v
+```
+
+The tests use temporary files and databases and cover file/folder monitoring, SHA-256 comparisons, nested new items, history, WSGI imports, production settings, and baseline persistence.
+
+## Deploy on PythonAnywhere
+
+The WSGI entry point is `wsgi.py`, which exports the Flask application as `application`. PythonAnywhere imports this object; do not run `app.run()` on the hosted site.
+
+1. Upload or clone the project into your PythonAnywhere home directory, for example `~/FileGuard`.
+2. In a Bash console, create a virtual environment using the Python version selected for the web app, install the requirements, and create a persistent data directory:
+
+   ```bash
+   python3.11 -m venv ~/.virtualenvs/fileguard
+   ~/.virtualenvs/fileguard/bin/pip install -r ~/FileGuard/requirements.txt
+   mkdir -p ~/fileguard-data
+   ~/.virtualenvs/fileguard/bin/python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+   Replace `3.11` with the Python version configured for your web app. Keep the database under your home directory (not `/tmp`) so it remains writable and persistent.
+3. In the PythonAnywhere **Web** tab, create a manual Flask web app, select the same Python version, and set its virtualenv to `/home/<username>/.virtualenvs/fileguard`.
+4. In the WSGI configuration file linked from the Web tab, set the project directory and environment values before importing the application. Replace `<username>` and paste the generated secret. Keep this secret private and never commit it:
+
+   ```python
+   import os
+   import sys
+
+   project_dir = os.path.expanduser("~/FileGuard")
+   if project_dir not in sys.path:
+       sys.path.insert(0, project_dir)
+
+   os.environ["FILEGUARD_ENV"] = "production"
+   os.environ["FILEGUARD_SECRET_KEY"] = "paste-your-generated-secret-here"
+   os.environ["FILEGUARD_DATABASE"] = os.path.expanduser(
+       "~/fileguard-data/fileguard.db"
+   )
+
+   from wsgi import application
+   ```
+
+   Keep `FILEGUARD_SECRET_KEY` stable across reloads. The configured database directory is created if needed. Database setup uses `CREATE TABLE IF NOT EXISTS` and does not reset existing records.
+5. Optionally add a static-files mapping in the Web tab from URL `/static/` to `/home/<username>/FileGuard/static`. Reload the web app and open its PythonAnywhere URL.
+
+**Hosted access limitation:** PythonAnywhere FileGuard can read only files and folders accessible to its server process. It cannot directly monitor files on your personal computer. A copied database preserves records, but local file paths in those records refer to the original machine and are not automatically accessible from PythonAnywhere.

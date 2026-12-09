@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}FileGuard{% endblock %} · FileGuard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="{{ url_for('dashboard') }}" aria-label="FileGuard dashboard">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2.8 20 6v5.5c0 5-3.4 8.5-8 10.1-4.6-1.6-8-5.1-8-10.1V6l8-3.2Z"/><path d="m8.6 12 2.2 2.2 4.7-4.8"/></svg>
+        </span>
+        <span class="brand-name">FileGuard<span class="brand-dot">.</span><small>INTEGRITY MONITOR</small></span>
+      </a>
+      <div class="nav-caption">WORKSPACE</div>
+      <nav class="side-nav" aria-label="Main navigation">
+        <a class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>Dashboard
+        </a>
+        <a class="nav-link {% if request.endpoint == 'monitor' %}active{% endif %}" href="{{ url_for('monitor') }}">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>Monitor Files
+        </a>
+        <a class="nav-link {% if request.endpoint == 'scan_results' %}active{% endif %}" href="{{ url_for('scan_results') }}">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 7v4l2.5 1.5"/></svg>Scan Results
+        </a>
+        <a class="nav-link {% if request.endpoint == 'scan_history' %}active{% endif %}" href="{{ url_for('scan_history') }}">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Scan History
+        </a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="local-status"><span class="status-pulse"></span><span><strong>Local protection</strong><small>Monitoring on this device</small></span></div>
+        <div class="sidebar-version">FILEGUARD <span>·</span> SHA-256</div>
+      </div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark small"><svg viewBox="0 0 24 24"><path d="M12 2.8 20 6v5.5c0 5-3.4 8.5-8 10.1-4.6-1.6-8-5.1-8-10.1V6l8-3.2Z"/><path d="m8.6 12 2.2 2.2 4.7-4.8"/></svg></span>FileGuard</div>
+        <div class="topbar-context">{% block eyebrow %}FILE INTEGRITY MONITOR{% endblock %}</div>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme">
+          <svg class="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg class="moon-icon" viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg>
+          <span data-theme-label>Dark mode</span>
+        </button>
+      </header>
+      <div class="page-content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}<div class="flash-stack" role="status">{% for category, message in messages %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+      </div>
+      <footer class="page-footer"><span>FileGuard <span class="footer-dot">·</span> Local file integrity monitoring</span><span>SHA-256 verified</span></footer>
+    </main>
+  </div>
+</body>
+</html>

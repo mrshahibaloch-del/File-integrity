@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<section class="page-heading heading-with-action">
+  <div><p class="eyebrow">OVERVIEW</p><h1>Dashboard</h1><p class="page-subtitle">A clear view of your monitored files and their integrity.</p></div>
+  <form action="{{ url_for('scan_now') }}" method="post"><button class="button button-primary scan-button" type="submit"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 18.4 15"/></svg>Scan Now</button></form>
+</section>
+<section class="metric-grid" aria-label="Latest scan statistics">
+  <article class="metric-card"><div class="metric-label">MONITORED FILES <span class="metric-icon icon-blue"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg></span></div><div class="metric-value">{{ total_files }}</div><div class="metric-note">Across selected files and folders</div></article>
+  <article class="metric-card"><div class="metric-label">UNCHANGED <span class="metric-icon icon-green"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span></div><div class="metric-value">{{ latest.unchanged_count if latest else 0 }}</div><div class="metric-note">Matching saved baseline</div></article>
+  <article class="metric-card"><div class="metric-label">MODIFIED <span class="metric-icon icon-red"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 4h.01"/><path d="m10.3 3.9-8 14a2 2 0 0 0 1.7 3h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/></svg></span></div><div class="metric-value">{{ latest.modified_count if latest else 0 }}</div><div class="metric-note">Hash differs from baseline</div></article>
+  <article class="metric-card"><div class="metric-label">MISSING <span class="metric-icon icon-orange"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 4h.01"/><path d="m10.3 3.9-8 14a2 2 0 0 0 1.7 3h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/></svg></span></div><div class="metric-value">{{ latest.missing_count if latest else 0 }}</div><div class="metric-note">No longer at saved location</div></article>
+  <article class="metric-card"><div class="metric-label">NEW FILES <span class="metric-icon icon-blue"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></span></div><div class="metric-value">{{ latest.new_count if latest else 0 }}</div><div class="metric-note">Found inside monitored folders</div></article>
+</section>
+<section class="dashboard-lower">
+  <article class="surface-card activity-card">
+    <div class="section-title-row"><div><p class="eyebrow">LATEST EVENTS</p><h2>Recent activity</h2></div><a class="text-link" href="{{ url_for('scan_history') }}">View history <span>→</span></a></div>
+    {% if activity %}
+    <div class="activity-list">{% for item in activity %}<div class="activity-row"><span class="activity-indicator status-{{ item.status|lower }}"></span><div class="activity-copy"><strong>{{ item.file_path }}</strong><span>{{ item.status|title }}{% if item.message %} · {{ item.message }}{% endif %}</span></div><time>{{ item.scanned_at|replace('T', ' ')|truncate(16, True, '') }}</time></div>{% endfor %}</div>
+    {% else %}<div class="empty-state compact-empty"><span class="empty-icon">◷</span><strong>No scan activity yet</strong><p>Run a scan to see integrity events here.</p></div>{% endif %}
+  </article>
+  <aside class="surface-card scan-summary">
+    <div class="summary-icon"><svg viewBox="0 0 24 24"><path d="M12 2.8 20 6v5.5c0 5-3.4 8.5-8 10.1-4.6-1.6-8-5.1-8-10.1V6l8-3.2Z"/><path d="m8.6 12 2.2 2.2 4.7-4.8"/></svg></div>
+    <p class="eyebrow">INTEGRITY CHECK</p><h2>Baseline protected</h2>
+    <p>FileGuard compares SHA-256 fingerprints against your saved baseline. Changes never silently replace it.</p>
+    <div class="summary-divider"></div><span class="summary-label">LAST SCAN</span>
+    <strong class="last-scan-time">{% if latest %}{{ latest.scanned_at|replace('T', ' ')|truncate(16, True, '') }} UTC{% else %}Not scanned yet{% endif %}</strong>
+  </aside>
+</section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Monitor Files{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <p class="eyebrow">PROTECTED LOCATIONS</p><h1>Monitor Files</h1>
+  <p class="page-subtitle">Add specific files or folders and establish a SHA-256 baseline for each.</p>
+</section>
+<section class="add-grid">
+  <article class="surface-card add-card">
+    <div class="add-card-heading"><span class="metric-icon icon-blue"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6m-8 3v8m-4-4h8"/></svg></span><div><h2>Add a file</h2><p>Monitor one file on this device.</p></div></div>
+    <form action="{{ url_for('add_file') }}" method="post" class="path-form"><label for="file-path">Full file path</label><div class="input-action"><input id="file-path" name="path" type="text" placeholder="C:\Users\You\Documents\report.pdf" required autocomplete="off"><button class="button button-primary" type="submit">Add file</button></div><small>Enter the local path. File contents stay on this device.</small></form>
+  </article>
+  <article class="surface-card add-card">
+    <div class="add-card-heading"><span class="metric-icon icon-violet"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/></svg></span><div><h2>Add a folder</h2><p>Recursively monitor files in a folder.</p></div></div>
+    <form action="{{ url_for('add_folder') }}" method="post" class="path-form"><label for="folder-path">Full folder path</label><div class="input-action"><input id="folder-path" name="path" type="text" placeholder="C:\Users\You\Documents\Project" required autocomplete="off"><button class="button button-primary" type="submit">Add folder</button></div><small>New files within this folder will be detected on scans.</small></form>
+  </article>
+</section>
+<section class="surface-card inventory-card">
+  <div class="section-title-row inventory-heading"><div><p class="eyebrow">CURRENT BASELINE</p><h2>Monitored locations</h2></div>
+    <form action="{{ url_for('update_baseline') }}" method="post" data-confirm="This replaces saved hashes with the current file contents. Continue?"><button class="button button-secondary" type="submit"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 18.4 15"/></svg>Update Baseline</button></form>
+  </div>
+  {% if files or folders %}
+  <div class="table-wrap"><table><thead><tr><th>FILE / LOCATION</th><th>SIZE</th><th>STATUS</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
+  {% for file in files %}<tr><td><div class="file-cell"><span class="file-type-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg></span><span><strong>{{ file.file_name }}</strong><small>{{ file.file_path }}</small></span></div></td><td>{{ file.file_size|filesizeformat }}</td><td>{% if file.status %}<span class="status-pill status-{{ file.status|lower }}">{{ file.status|title }}</span>{% else %}<span class="status-pill status-pending">Baseline saved</span>{% endif %}</td><td><form action="{{ url_for('remove_file', file_id=file.id) }}" method="post" data-confirm="Remove this file from monitoring?"><button class="icon-button danger-hover" type="submit" aria-label="Remove {{ file.file_name }}">×</button></form></td></tr>{% endfor %}
+  {% for folder in folders %}<tr class="folder-row"><td><div class="file-cell"><span class="file-type-icon folder-type"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span><span><strong>{{ folder.folder_path }}</strong><small>Folder · {{ folder.file_count }} baseline file(s) · {{ folder.item_count - folder.file_count }} subfolder(s)</small></span></div></td><td>—</td><td><span class="status-pill status-pending">Monitoring</span></td><td><form action="{{ url_for('remove_folder', folder_id=folder.id) }}" method="post" data-confirm="Remove this folder and its baseline inventory from monitoring?"><button class="icon-button danger-hover" type="submit" aria-label="Remove folder {{ folder.folder_path }}">×</button></form></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if inventory %}<details class="folder-inventory"><summary>Show {{ inventory|length }} baseline and detected item(s)</summary><div class="table-wrap"><table><thead><tr><th>FILE / FOLDER</th><th>SIZE</th><th>STATUS</th></tr></thead><tbody>{% for item in inventory %}<tr{% if item.status == 'NEW' %} class="result-new"{% endif %}><td><div class="file-cell"><span class="file-type-icon{% if item.is_folder or item.sha256 == '' %} folder-type{% endif %}"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span><span><strong>{{ item.file_name }}</strong><small>{% if item.is_folder or item.sha256 == '' %}Folder · {% else %}File · {% endif %}{{ item.file_path }}</small></span></div></td><td>{% if item.file_size is not none and item.sha256 != '' %}{{ item.file_size|filesizeformat }}{% else %}—{% endif %}</td><td>{% if item.status %}<span class="status-pill status-{{ item.status|lower }}">{{ item.status|title }}</span>{% else %}<span class="status-pill status-pending">Baseline saved</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+  {% else %}<div class="empty-state"><span class="empty-icon">＋</span><strong>No monitored locations</strong><p>Add a file or folder above to create your first integrity baseline.</p></div>{% endif %}
+</section>
+<p class="privacy-note"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></svg>Paths and hashes are stored locally. File contents are never uploaded or modified.</p>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Scan Results{% endblock %}
+{% block content %}
+<section class="page-heading heading-with-action">
+  <div><p class="eyebrow">INTEGRITY REPORT</p><h1>Scan Results</h1><p class="page-subtitle">{% if scan %}Results from {{ scan.scanned_at|replace('T', ' ')|truncate(16, True, '') }} UTC.{% else %}Run a scan to compare your files with their saved baseline.{% endif %}</p></div>
+  <form action="{{ url_for('scan_now') }}" method="post"><button class="button button-primary scan-button" type="submit"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 18.4 15"/></svg>Scan Now</button></form>
+</section>
+{% if scan %}
+<section class="result-summary-grid">
+  <div class="result-summary"><span>Items checked</span><strong>{{ scan.total_checked }}</strong></div>
+  <div class="result-summary status-text-unchanged"><span>Unchanged</span><strong>{{ scan.unchanged_count }}</strong></div>
+  <div class="result-summary status-text-modified"><span>Modified</span><strong>{{ scan.modified_count }}</strong></div>
+  <div class="result-summary status-text-missing"><span>Missing</span><strong>{{ scan.missing_count }}</strong></div>
+  <div class="result-summary status-text-new"><span>New</span><strong>{{ scan.new_count }}</strong></div>
+</section>
+<section class="surface-card results-card">
+  <div class="section-title-row"><div><p class="eyebrow">ITEM-BY-ITEM COMPARISON</p><h2>Scan detail</h2></div><span class="scan-timestamp">{{ scan.scanned_at|replace('T', ' ') }} UTC</span></div>
+  {% if details %}<div class="table-wrap"><table class="results-table"><thead><tr><th>FILE / FOLDER PATH</th><th>PREVIOUS HASH</th><th>CURRENT HASH</th><th>STATUS</th></tr></thead><tbody>{% for item in details %}<tr{% if item.status in ('NEW', 'MODIFIED') %} class="result-{{ item.status|lower }}"{% endif %}><td><div class="file-cell"><span class="result-status-dot status-{{ item.status|lower }}"></span><span><strong>{{ item.file_path|path_basename }}</strong>{% if item.message == 'Folder' %}<small>Folder</small>{% endif %}<small>{{ item.file_path }}</small>{% if item.message and item.message != 'Folder' %}<small class="error-message">{{ item.message }}</small>{% endif %}</span></div></td><td class="hash-cell">{{ item.previous_hash or '—' }}</td><td class="hash-cell">{{ item.current_hash or '—' }}</td><td><span class="status-pill status-{{ item.status|lower }}">{{ item.status|title }}</span></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty-state"><span class="empty-icon">✓</span><strong>No monitored files to check</strong><p>Add a file or folder on the Monitor Files page to start.</p><a class="button button-secondary" href="{{ url_for('monitor') }}">Monitor Files</a></div>{% endif %}
+</section>
+{% else %}<section class="surface-card results-card"><div class="empty-state"><span class="empty-icon">⌕</span><strong>No scan results yet</strong><p>Add monitored locations and run your first scan to see real SHA-256 comparisons.</p><a class="button button-primary" href="{{ url_for('monitor') }}">Go to Monitor Files</a></div></section>{% endif %}
+{% endblock %}
