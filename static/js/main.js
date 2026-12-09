@@ -39,4 +39,118 @@
       if (!window.confirm(form.dataset.confirm)) event.preventDefault();
     });
   });
+
+  function selectedFiles(form, isFolder) {
+    const picker = form.querySelector(
+      isFolder ? "[data-folder-picker]" : "[data-file-picker]"
+    );
+    if (!picker || !picker.files || !picker.files.length) {
+      throw new Error("No files were selected. Choose a file or a non-empty folder.");
+    }
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error(
+        "SHA-256 hashing is unavailable in this browser context. Open FileGuard over HTTPS or use a modern browser."
+      );
+    }
+    const files = Array.from(picker.files);
+    const rootName = isFolder
+      ? (files[0].webkitRelativePath || "").split("/")[0]
+      : "";
+    if (isFolder && !rootName) {
+      throw new Error("The browser did not provide folder-relative file paths.");
+    }
+    return (async function () {
+      const records = [];
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const browserPath = isFolder ? file.webkitRelativePath : file.name;
+        const pathParts = browserPath.split("/");
+        const relativePath = isFolder ? pathParts.slice(1).join("/") : file.name;
+        if (!relativePath) {
+          throw new Error("A selected file is missing its relative path.");
+        }
+        const status = form.querySelector("[data-browser-status]");
+        if (status) {
+          status.textContent = "Hashing " + (index + 1) + " of " + files.length + ": " + relativePath;
+        }
+        let buffer;
+        try {
+          buffer = await file.arrayBuffer();
+        } catch (error) {
+          throw new Error("Could not read " + relativePath + ": " + error.message);
+        }
+        const digestBuffer = await window.crypto.subtle.digest("SHA-256", buffer);
+        const digest = Array.from(new Uint8Array(digestBuffer))
+          .map(function (byte) {
+            return byte.toString(16).padStart(2, "0");
+          })
+          .join("");
+        records.push({
+          relative_path: relativePath,
+          sha256: digest,
+          size: file.size
+        });
+      }
+      return { rootName: rootName, records: records };
+    })();
+  }
+
+  document.querySelectorAll("form[data-browser-action]").forEach(function (form) {
+    form.addEventListener("submit", async function (event) {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      const action = form.dataset.browserAction;
+      const isFolder = action.endsWith("-folder");
+      const isAdd = action.startsWith("add-");
+      const isBaseline = action.startsWith("baseline-");
+      const status = form.querySelector("[data-browser-status]");
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      if (status) status.textContent = "Preparing selected file hashes…";
+      try {
+        const selection = await selectedFiles(form, isFolder);
+        const payload = { files: selection.records };
+        if (action === "add-file") {
+          payload.file_name = selection.records[0].relative_path;
+          if (selection.records.length !== 1) {
+            throw new Error("Select exactly one file to add.");
+          }
+          payload.sha256 = selection.records[0].sha256;
+          payload.size = selection.records[0].size;
+        } else if (action === "add-folder") {
+          payload.folder_name = selection.rootName;
+        } else {
+          const target = form.querySelector("[data-target-id]");
+          if (!target) throw new Error("Choose a monitored location.");
+          payload.id = Number(target.value);
+          payload.type = isFolder ? "folder" : "file";
+          if (!isFolder && selection.records.length !== 1) {
+            throw new Error("Select exactly one file for this monitored location.");
+          }
+        }
+        const endpoint = isAdd
+          ? form.action
+          : isBaseline
+            ? "/monitor/baseline"
+            : "/scan";
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The request could not be completed.");
+        if (status) status.textContent = result.message || "Complete.";
+        if (isAdd) {
+          window.location.assign("/monitor");
+        } else {
+          window.location.assign(result.redirect);
+        }
+      } catch (error) {
+        if (status) status.textContent = error.message || "The selected files could not be processed.";
+      } finally {
+        if (submit) submit.disabled = false;
+      }
+    });
+  });
 })();

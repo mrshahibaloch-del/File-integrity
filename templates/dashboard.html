@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-heading heading-with-action">
   <div><p class="eyebrow">OVERVIEW</p><h1>Dashboard</h1><p class="page-subtitle">A clear view of your monitored files and their integrity.</p></div>
-  <form action="{{ url_for('scan_now') }}" method="post"><button class="button button-primary scan-button" type="submit"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 18.4 15"/></svg>Scan Now</button></form>
+  <a class="button button-primary scan-button" href="{{ url_for('scan_picker') }}"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 18.4 15"/></svg>Scan Now</a>
 </section>
 <section class="metric-grid" aria-label="Latest scan statistics">
   <article class="metric-card"><div class="metric-label">MONITORED FILES <span class="metric-icon icon-blue"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg></span></div><div class="metric-value">{{ total_files }}</div><div class="metric-note">Across selected files and folders</div></article>
@@ -22,7 +22,7 @@
   <aside class="surface-card scan-summary">
     <div class="summary-icon"><svg viewBox="0 0 24 24"><path d="M12 2.8 20 6v5.5c0 5-3.4 8.5-8 10.1-4.6-1.6-8-5.1-8-10.1V6l8-3.2Z"/><path d="m8.6 12 2.2 2.2 4.7-4.8"/></svg></div>
     <p class="eyebrow">INTEGRITY CHECK</p><h2>Baseline protected</h2>
-    <p>FileGuard compares SHA-256 fingerprints against your saved baseline. Changes never silently replace it.</p>
+    <p>FileGuard compares browser-computed SHA-256 fingerprints against your saved baseline. Choose the files again for each check; changes never silently replace the baseline.</p>
     <div class="summary-divider"></div><span class="summary-label">LAST SCAN</span>
     <strong class="last-scan-time">{% if latest %}{{ latest.scanned_at|replace('T', ' ')|truncate(16, True, '') }} UTC{% else %}Not scanned yet{% endif %}</strong>
   </aside>

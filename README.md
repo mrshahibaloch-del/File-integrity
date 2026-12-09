@@ -1,19 +1,19 @@
 # FileGuard
 
-FileGuard is a Flask-based file integrity monitoring website. It lets you select files and folders, save SHA-256 baselines, and scan them later for modifications, missing items, or newly created files and folders.
+FileGuard is a Flask-based file integrity monitoring website. Select files or folders in your browser, save SHA-256 baselines, and reselect them later to check for modifications, missing items, or newly created files and folders.
 
-FileGuard is intended for local use and information-security coursework. It stores file paths, hashes, and scan history in SQLite; it does not upload, modify, or delete monitored file contents.
+The browser reads selected file contents and calculates SHA-256 locally. Only hashes, sizes, relative paths, and scan results are sent to the Flask server; file contents are never uploaded, modified, or deleted. The server cannot access folders on the user's computer, including when FileGuard is deployed on Railway.
 
 ## Features
 
 - Dashboard with live monitoring totals and recent scan activity.
 - Individual file and recursive folder monitoring.
-- Chunk-based SHA-256 hashing that does not load whole files into memory.
+- Browser-based SHA-256 hashing for selected files and nested folders.
 - Detection of unchanged, modified, missing, and new files; new folders and their contents are detected recursively.
 - New discoveries stay marked `NEW` until you explicitly update the baseline.
 - SQLite scan history with per-item details.
 - Responsive interface with persistent light and dark themes.
-- Local file paths are scanned only after the user selects them; FileGuard does not scan the whole computer.
+- Files are read only after the user selects them in the browser; FileGuard does not scan the whole computer.
 
 ## Technology
 
@@ -21,9 +21,9 @@ FileGuard is intended for local use and information-security coursework. It stor
 - Flask and Gunicorn
 - HTML5, CSS3, and vanilla JavaScript
 - SQLite (`sqlite3`)
-- SHA-256 (`hashlib`)
+- SHA-256 (browser Web Crypto API)
 
-Flask and Gunicorn are listed in [requirements.txt](./requirements.txt). SQLite, hashing, and the test runner use Python's standard library.
+Flask and Gunicorn are listed in [requirements.txt](./requirements.txt). SQLite and the test runner use Python's standard library.
 
 ## Installation and local use
 
@@ -52,22 +52,28 @@ python app.py
 
 Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser when using the default local port. The app listens on all network interfaces and uses the `PORT` environment variable when set; otherwise, it defaults to port 5000. Railway starts the app with Gunicorn using the platform-provided port.
 
-By default, the SQLite database is `instance/fileguard.db`. This local database is excluded from Git so your scan history and monitored paths are not uploaded; keep it on your machine and back it up separately if needed. To choose another persistent location, configure `FILEGUARD_DATABASE`. For production, set `FILEGUARD_ENV=production` and provide a private, persistent `FILEGUARD_SECRET_KEY`; production startup fails if the key is missing. Do not commit `.env` files or secrets.
+By default, the SQLite database is `instance/fileguard.db`. The local database is excluded from Git; back it up separately if needed. A hosted deployment stores its selected filenames, relative paths, hashes, and scan history in its configured database. To choose another persistent location, configure `FILEGUARD_DATABASE`. For production, set `FILEGUARD_ENV=production` and provide a private, persistent `FILEGUARD_SECRET_KEY`; production startup fails if the key is missing. Do not commit `.env` files or secrets.
 
-### Adding monitored locations
+### Adding and checking monitored locations
 
-On **Monitor Files**, enter the full path of a file or folder on the machine running FileGuard. Adding a folder saves the initial recursive file and folder inventory. The app never automatically replaces the original hashes: use **Update Baseline** only when you intend to accept current changes.
+On **Monitor Files**, use the file picker or folder picker. The folder picker includes nested files and keeps their relative paths. For a later check, choose **Scan Now**, select the monitored location, and select the corresponding file or folder again. Browsers do not grant a website permanent access to local files, so each check requires a fresh selection. Use **Update Baseline** to explicitly replace a saved baseline with the currently selected content.
+
+An HTML folder picker exposes files, not empty directories. Therefore, a truly empty selected folder is reported as having no files and cannot be added or checked; empty subdirectories are not included in the inventory. The browser's Web Crypto API is used for SHA-256 and requires a secure context (HTTPS, or localhost). Hashing uses the browser's in-memory `SubtleCrypto.digest` API, so very large files may require substantial browser memory. If a browser cannot read a selected file or calculate its hash, the operation reports an error and does not change the baseline.
 
 ### How integrity monitoring works
 
-1. When a file is added or a folder baseline is recorded, FileGuard reads files in chunks and calculates a SHA-256 digest with Python's `hashlib`.
-2. The initial digests and file inventory are saved in SQLite. Folder inventory tracks relative paths, including subfolders.
-3. Each scan re-hashes accessible files and compares their current digests and locations against the saved inventory.
+1. When a file is added or a folder baseline is recorded, browser JavaScript reads the selected files and calculates each SHA-256 digest with the Web Crypto API.
+2. The hashes and file inventory are saved in SQLite. Folder inventory tracks relative paths, including nested directories that contain selected files.
+3. Each check hashes the newly selected file(s) in the browser and compares their digests and relative paths against the saved inventory.
 4. Matching hashes are `UNCHANGED`; different hashes are `MODIFIED`; absent baseline items are `MISSING`; and items newly found under a monitored folder are `NEW`.
 5. Scan summaries and item-level results are stored in SQLite and can be revisited in Scan History.
 6. Newly detected items remain `NEW` on subsequent scans until you explicitly update the baseline.
 
-Unreadable items are reported as errors and do not silently replace baseline records. Symbolic links are skipped during recursive folder scans.
+Unreadable or invalid selections are reported and do not silently replace baseline records. A check only covers the monitored location selected for that check. The server never attempts to resolve a browser-selected path against its own filesystem.
+
+### Railway and other hosted deployments
+
+Railway can persist the SQLite database only when configured with persistent storage; configure `FILEGUARD_DATABASE` to a path on that volume. Browser-selected file content is not sent to or stored on Railway, but metadata, hashes, and scan history are. Local file checks work through the user's browser and require a fresh selection for each scan; server-side scheduled scans cannot inspect a user's computer.
 
 ## Tests
 

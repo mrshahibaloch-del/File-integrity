@@ -38,6 +38,7 @@ def init_db(database_path):
             CREATE TABLE IF NOT EXISTS monitored_folders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 folder_path TEXT NOT NULL UNIQUE,
+                folder_name TEXT NOT NULL DEFAULT '',
                 added_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS folder_inventory (
@@ -64,6 +65,7 @@ def init_db(database_path):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
                 file_path TEXT NOT NULL,
+                display_path TEXT NOT NULL DEFAULT '',
                 previous_hash TEXT,
                 current_hash TEXT,
                 status TEXT NOT NULL,
@@ -73,4 +75,20 @@ def init_db(database_path):
                 ON scan_details(file_path, id DESC);
             """
         )
+        folder_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(monitored_folders)")
+        }
+        if "folder_name" not in folder_columns:
+            db.execute(
+                "ALTER TABLE monitored_folders "
+                "ADD COLUMN folder_name TEXT NOT NULL DEFAULT ''"
+            )
+        scan_detail_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(scan_details)")
+        }
+        if "display_path" not in scan_detail_columns:
+            db.execute(
+                "ALTER TABLE scan_details "
+                "ADD COLUMN display_path TEXT NOT NULL DEFAULT ''"
+            )
         db.commit()

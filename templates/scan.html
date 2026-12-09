@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% if mode == "baseline" %}
+  {% set page_title = "Update Baseline" %}
+  {% set action_prefix = "baseline" %}
+{% else %}
+  {% set page_title = "Scan Files" %}
+  {% set action_prefix = "scan" %}
+{% endif %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <p class="eyebrow">{% if mode == "baseline" %}REPLACE SAVED HASHES{% else %}BROWSER-BASED CHECK{% endif %}</p>
+  <h1>{{ page_title }}</h1>
+  <p class="page-subtitle">{% if mode == "baseline" %}Select the original file or folder again. Its new hashes replace the saved baseline.{% else %}Checks one monitored location at a time; repeat for each location. Select it on this device and the browser will read and hash it. The server cannot access your local disk.{% endif %}</p>
+</section>
+{% if folders or files %}
+  {% if folders %}
+  <section class="surface-card add-card browser-scan-card">
+    <h2>Monitored folders</h2>
+    <p class="page-subtitle">Choose one folder baseline, then select that folder from your computer. Nested files are included.</p>
+    <form action="{% if mode == 'baseline' %}{{ url_for('save_browser_baseline') }}{% else %}{{ url_for('scan_now') }}{% endif %}" method="post" class="path-form" data-browser-action="{{ action_prefix }}-folder"{% if mode == "baseline" %} data-confirm="Replace the saved folder baseline with the selected files?"{% endif %}>
+      <label for="scan-folder-target">Monitored folder</label>
+      <select id="scan-folder-target" data-target-id required>
+        {% for folder in folders %}<option value="{{ folder.id }}">{{ folder.folder_name or folder.folder_path }}</option>{% endfor %}
+      </select>
+      <label for="scan-folder-picker">Select folder</label>
+      <input id="scan-folder-picker" type="file" webkitdirectory directory multiple data-folder-picker>
+      <small>Only the selected folder's relative paths and SHA-256 hashes are sent. Empty folders cannot be represented by this browser picker.</small>
+      <p class="browser-status" data-browser-status role="status" aria-live="polite"></p>
+      <button class="button button-primary" type="submit">{% if mode == "baseline" %}Update folder baseline{% else %}Scan folder{% endif %}</button>
+    </form>
+  </section>
+  {% endif %}
+  {% if files %}
+  <section class="surface-card add-card browser-scan-card">
+    <h2>Monitored individual files</h2>
+    <p class="page-subtitle">Choose one file baseline and select the matching filename from your computer.</p>
+    <form action="{% if mode == 'baseline' %}{{ url_for('save_browser_baseline') }}{% else %}{{ url_for('scan_now') }}{% endif %}" method="post" class="path-form" data-browser-action="{{ action_prefix }}-file"{% if mode == "baseline" %} data-confirm="Replace the saved file baseline with the selected file?"{% endif %}>
+      <label for="scan-file-target">Monitored file</label>
+      <select id="scan-file-target" data-target-id required>
+        {% for file in files %}<option value="{{ file.id }}">{{ file.file_name }}</option>{% endfor %}
+      </select>
+      <label for="scan-file-picker">Select file</label>
+      <input id="scan-file-picker" type="file" required data-file-picker>
+      <p class="browser-status" data-browser-status role="status" aria-live="polite"></p>
+      <button class="button button-primary" type="submit">{% if mode == "baseline" %}Update file baseline{% else %}Scan file{% endif %}</button>
+    </form>
+  </section>
+  {% endif %}
+{% else %}
+  <section class="surface-card"><div class="empty-state"><span class="empty-icon">＋</span><strong>No monitored locations</strong><p>Add a file or folder before scanning.</p><a class="button button-primary" href="{{ url_for('monitor') }}">Monitor Files</a></div></section>
+{% endif %}
+{% endblock %}

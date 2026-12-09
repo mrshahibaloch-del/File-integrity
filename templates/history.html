@@ -7,6 +7,6 @@
 </section>
 <section class="surface-card history-card">
   {% if scans %}<div class="table-wrap"><table><thead><tr><th>SCAN DATE &amp; TIME</th><th>ITEMS CHECKED</th><th>UNCHANGED</th><th>MODIFIED</th><th>MISSING</th><th>NEW</th><th></th></tr></thead><tbody>{% for scan in scans %}<tr><td><strong>{{ scan.scanned_at|replace('T', ' ')|truncate(16, True, '') }} <span class="time-zone">UTC</span></strong></td><td>{{ scan.total_checked }}</td><td><span class="history-count count-green">{{ scan.unchanged_count }}</span></td><td><span class="history-count count-red">{{ scan.modified_count }}</span></td><td><span class="history-count count-orange">{{ scan.missing_count }}</span></td><td><span class="history-count count-red">{{ scan.new_count }}</span></td><td><a class="table-link" href="{{ url_for('scan_results', scan_id=scan.id) }}">View details <span>→</span></a></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}<div class="empty-state"><span class="empty-icon">◷</span><strong>No scan history</strong><p>Your completed scans will be saved here automatically.</p><form action="{{ url_for('scan_now') }}" method="post"><button class="button button-primary" type="submit">Run first scan</button></form></div>{% endif %}
+  {% else %}<div class="empty-state"><span class="empty-icon">◷</span><strong>No scan history</strong><p>Your completed scans will be saved here automatically.</p><a class="button button-primary" href="{{ url_for('scan_picker') }}">Run first scan</a></div>{% endif %}
 </section>
 {% endblock %}

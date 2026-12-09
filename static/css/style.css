@@ -170,6 +170,12 @@ h2 { font-family: Manrope, sans-serif; font-size: 16px; font-weight: 700; letter
 .input-action input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent); }
 .input-action input::placeholder { color: var(--muted); opacity: .8; }
 .path-form > small { color: var(--muted); display: block; font-size: 9px; margin-top: 8px; }
+.path-form select, .path-form input[type="file"] { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 6px; color: var(--text); display: block; font-size: 11px; margin: 0 0 12px; max-width: 100%; min-height: 38px; padding: 8px; width: 100%; }
+.path-form select:focus, .path-form input[type="file"]:focus { border-color: var(--blue); outline: 2px solid color-mix(in srgb, var(--blue) 20%, transparent); }
+.browser-status { color: var(--red); font-size: 10px; min-height: 14px; }
+.browser-scan-card { margin-bottom: 15px; }
+.browser-scan-card > .page-subtitle { margin-top: 6px; }
+.path-form button:disabled { cursor: progress; opacity: .65; }
 .inventory-card { padding: 20px 0 0; }
 .inventory-heading { margin: 0 20px 17px; }
 .table-wrap { overflow-x: auto; width: 100%; }

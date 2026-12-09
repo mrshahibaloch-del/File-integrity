@@ -1,12 +1,13 @@
 import os
+import re
 import secrets
 import socket
+import uuid
 from datetime import datetime, timezone
 
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 
 from database import connect_db, init_db
-from integrity import hash_file, scan_folder
 
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -82,10 +83,130 @@ def create_app(test_config=None):
     def now_utc():
         return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    def canonical_path(raw_path):
-        if not raw_path or len(raw_path) > 4096:
-            raise ValueError("Enter a valid path (up to 4096 characters).")
-        return os.path.realpath(os.path.expanduser(raw_path.strip()))
+    def validate_browser_files(raw_files):
+        if not isinstance(raw_files, list) or not raw_files:
+            raise ValueError(
+                "No files were selected. Empty folders cannot be read with the "
+                "browser folder picker."
+            )
+        files = []
+        seen_paths = set()
+        for item in raw_files:
+            if not isinstance(item, dict):
+                raise ValueError("The selected file information is invalid.")
+            relative_path = item.get("relative_path")
+            digest = item.get("sha256")
+            size = item.get("size")
+            if not isinstance(relative_path, str) or not relative_path:
+                raise ValueError("A selected file is missing its relative path.")
+            relative_path = relative_path.replace("\\", "/")
+            segments = relative_path.split("/")
+            if (
+                relative_path.startswith("/")
+                or any(segment in ("", ".", "..") for segment in segments)
+            ):
+                raise ValueError("A selected file has an invalid relative path.")
+            if relative_path in seen_paths:
+                raise ValueError("The selected folder contains duplicate file paths.")
+            if not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                raise ValueError("A selected file has an invalid SHA-256 hash.")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ValueError("A selected file has an invalid size.")
+            seen_paths.add(relative_path)
+            files.append(
+                {
+                    "relative_path": relative_path,
+                    "file_name": segments[-1],
+                    "sha256": digest.lower(),
+                    "size": size,
+                }
+            )
+        return files
+
+    def validate_folder_name(raw_name):
+        if not isinstance(raw_name, str):
+            raise ValueError("The selected folder name is missing.")
+        name = raw_name.strip()
+        if not name or name in (".", "..") or "/" in name or "\\" in name:
+            raise ValueError("The selected folder name is invalid.")
+        return name
+
+    def folder_inventory_for(files):
+        inventory = {}
+        for entry in files:
+            relative_path = entry["relative_path"]
+            parent = os.path.dirname(relative_path.replace("/", os.sep))
+            while parent and parent != os.curdir:
+                relative_dir = parent.replace(os.sep, "/")
+                inventory[relative_dir] = {
+                    "relative_path": relative_dir,
+                    "file_name": relative_dir.rsplit("/", 1)[-1],
+                    "sha256": "",
+                    "size": 0,
+                }
+                parent = os.path.dirname(parent)
+            inventory[relative_path] = entry
+        return inventory
+
+    def browser_request_data():
+        if not request.is_json:
+            raise ValueError("Select files in your browser before continuing.")
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise ValueError("The browser selection data is invalid.")
+        return data
+
+    def json_error(message, status=400):
+        return jsonify({"error": message}), status
+
+    def scan_display_path(db, path):
+        if path.startswith("browser-file:"):
+            record = db.execute(
+                "SELECT file_name FROM monitored_files WHERE file_path = ?", (path,)
+            ).fetchone()
+            if record:
+                return record["file_name"]
+        return path
+
+    def persist_scan(db, details):
+        statuses = ("UNCHANGED", "MODIFIED", "MISSING", "NEW", "ERROR")
+        counts = {
+            status: sum(1 for detail in details if detail[3] == status)
+            for status in statuses
+        }
+        cursor = db.execute(
+            "INSERT INTO scans "
+            "(scanned_at, total_checked, unchanged_count, modified_count, "
+            "missing_count, new_count, error_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                now_utc(),
+                len(details),
+                counts["UNCHANGED"],
+                counts["MODIFIED"],
+                counts["MISSING"],
+                counts["NEW"],
+                counts["ERROR"],
+            ),
+        )
+        scan_id = cursor.lastrowid
+        db.executemany(
+            "INSERT INTO scan_details "
+            "(scan_id, file_path, previous_hash, current_hash, status, message, display_path) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    scan_id,
+                    path,
+                    previous,
+                    current_hash,
+                    status,
+                    message,
+                    scan_display_path(db, path),
+                )
+                for path, previous, current_hash, status, message in details
+            ],
+        )
+        return scan_id
 
     @app.get("/")
     def dashboard():
@@ -99,8 +220,12 @@ def create_app(test_config=None):
                 "SELECT * FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
             activity = db.execute(
-                "SELECT d.*, s.scanned_at FROM scan_details d "
+                "SELECT d.id, d.status, d.message, "
+                "COALESCE(NULLIF(d.display_path, ''), mf.file_name, d.file_path) "
+                "AS file_path, s.scanned_at "
+                "FROM scan_details d "
                 "JOIN scans s ON s.id = d.scan_id "
+                "LEFT JOIN monitored_files mf ON mf.file_path = d.file_path "
                 "ORDER BY d.id DESC LIMIT 6"
             ).fetchall()
         return render_template(
@@ -127,12 +252,15 @@ def create_app(test_config=None):
                 "GROUP BY f.id ORDER BY f.folder_path COLLATE NOCASE"
             ).fetchall()
             inventory = db.execute(
-                "SELECT i.file_path, i.file_name, i.file_size, i.sha256, f.folder_path, "
+                "SELECT i.file_path, i.relative_path, i.file_name, i.file_size, i.sha256, "
+                "f.folder_path, f.folder_name, "
                 "d.status AS status FROM folder_inventory i "
                 "JOIN monitored_folders f ON f.id = i.folder_id "
                 "LEFT JOIN scan_details d ON d.id = ("
                 " SELECT d2.id FROM scan_details d2 "
-                " WHERE d2.file_path = i.file_path ORDER BY d2.id DESC LIMIT 1)"
+                " WHERE d2.file_path = i.file_path OR d2.file_path = "
+                "COALESCE(NULLIF(f.folder_name, ''), f.folder_path) || '/' || i.relative_path "
+                "ORDER BY d2.id DESC LIMIT 1)"
                 " ORDER BY i.file_path COLLATE NOCASE"
             ).fetchall()
             latest_scan = db.execute(
@@ -145,22 +273,32 @@ def create_app(test_config=None):
                     "WHERE scan_id = ? AND status = 'NEW' ORDER BY file_path",
                     (latest_scan["id"],),
                 ).fetchall()
-        monitored_roots = [folder["folder_path"] for folder in folders]
+        inventory = [
+            dict(
+                item,
+                file_path=(
+                    (item["folder_name"] or item["folder_path"])
+                    + "/"
+                    + item["relative_path"].replace("\\", "/")
+                ),
+            )
+            for item in inventory
+        ]
         known_paths = {item["file_path"] for item in inventory}
         for item in new_items:
-            try:
-                is_in_monitored_folder = any(
-                    os.path.commonpath((item["file_path"], root)) == root
-                    and item["file_path"] != root
-                    for root in monitored_roots
+            is_in_monitored_folder = any(
+                item["file_path"].startswith(
+                    (folder["folder_name"] or folder["folder_path"]) + "/"
                 )
-            except ValueError:
-                is_in_monitored_folder = False
+                for folder in folders
+            )
             if is_in_monitored_folder and item["file_path"] not in known_paths:
                 inventory.append(
                     {
                         "file_path": item["file_path"],
-                        "file_name": os.path.basename(item["file_path"]),
+                        "file_name": os.path.basename(
+                            item["file_path"].replace("\\", "/")
+                        ),
                         "file_size": None,
                         "sha256": None,
                         "folder_path": None,
@@ -176,42 +314,52 @@ def create_app(test_config=None):
     @app.post("/monitor/add-file")
     def add_file():
         try:
-            path = canonical_path(request.form.get("path", ""))
-            if not os.path.isfile(path):
-                raise ValueError("That path is not a file.")
-            digest, size = hash_file(path)
+            data = browser_request_data()
+            name = data.get("file_name")
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or "/" in name
+                or "\\" in name
+            ):
+                raise ValueError("Choose a valid file in your browser.")
+            digest = data.get("sha256")
+            size = data.get("size")
+            if not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                raise ValueError("The selected file has an invalid SHA-256 hash.")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ValueError("The selected file has an invalid size.")
+            file_key = "browser-file:" + uuid.uuid4().hex
             with connect_db(app.config["DATABASE"]) as db:
                 db.execute(
                     "INSERT INTO monitored_files "
                     "(file_name, file_path, sha256, file_size, added_at) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (os.path.basename(path), path, digest, size, now_utc()),
+                    (name.strip(), file_key, digest.lower(), size, now_utc()),
                 )
-            flash("File added and its original SHA-256 baseline saved.", "success")
+            return jsonify(
+                {"message": "File added and its SHA-256 baseline saved."}
+            ), 201
         except ValueError as exc:
-            flash(str(exc), "error")
-        except OSError as exc:
-            flash("The file could not be read: " + str(exc), "error")
+            return json_error(str(exc))
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
-                flash("That file is already being monitored.", "error")
-            else:
-                raise
-        return redirect(url_for("monitor"))
+                return json_error("That file is already being monitored.", 409)
+            raise
 
     @app.post("/monitor/add-folder")
     def add_folder():
         try:
-            path = canonical_path(request.form.get("path", ""))
-            if not os.path.isdir(path):
-                raise ValueError("That path is not a folder.")
-            entries, errors = scan_folder(path)
-            file_count = sum(1 for entry in entries if entry["kind"] == "file")
+            data = browser_request_data()
+            folder_name = validate_folder_name(data.get("folder_name"))
+            files = validate_browser_files(data.get("files"))
+            folder_key = "browser-folder:" + uuid.uuid4().hex
+            inventory = folder_inventory_for(files)
             with connect_db(app.config["DATABASE"]) as db:
                 cursor = db.execute(
-                    "INSERT INTO monitored_folders (folder_path, added_at) "
-                    "VALUES (?, ?)",
-                    (path, now_utc()),
+                    "INSERT INTO monitored_folders "
+                    "(folder_path, folder_name, added_at) VALUES (?, ?, ?)",
+                    (folder_key, folder_name, now_utc()),
                 )
                 folder_id = cursor.lastrowid
                 db.executemany(
@@ -221,39 +369,30 @@ def create_app(test_config=None):
                     [
                         (
                             folder_id,
-                            entry["path"],
-                            os.path.relpath(entry["path"], path),
-                            os.path.basename(entry["path"]),
-                            entry["sha256"] or "",
+                            folder_key + "/" + entry["relative_path"],
+                            entry["relative_path"],
+                            entry["file_name"],
+                            entry["sha256"],
                             entry["size"],
                         )
-                        for entry in entries
+                        for entry in inventory.values()
                     ],
                 )
-            if errors:
-                flash(
-                    "Folder added with "
-                    + str(file_count)
-                    + " readable files. Some items could not be read; see scan results.",
-                    "warning",
-                )
-            else:
-                flash(
-                    "Folder added; its "
-                    + str(file_count)
-                    + " file(s) are saved as the baseline.",
-                    "success",
-                )
+            return jsonify(
+                {
+                    "message": "Folder added; "
+                    + str(len(files))
+                    + " file(s) saved as the baseline.",
+                    "file_count": len(files),
+                }
+            ), 201
         except ValueError as exc:
-            flash(str(exc), "error")
-        except OSError as exc:
-            flash("The folder could not be scanned: " + str(exc), "error")
+            return json_error(str(exc))
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
-                flash("That folder is already being monitored.", "error")
+                return json_error("That folder is already being monitored.", 409)
             else:
                 raise
-        return redirect(url_for("monitor"))
 
     @app.post("/monitor/remove-file/<int:file_id>")
     def remove_file(file_id):
@@ -269,37 +408,43 @@ def create_app(test_config=None):
         flash("Folder and its saved inventory removed from monitoring.", "success")
         return redirect(url_for("monitor"))
 
-    @app.post("/monitor/baseline")
+    @app.get("/monitor/baseline")
     def update_baseline():
-        refreshed = 0
-        problems = []
         with connect_db(app.config["DATABASE"]) as db:
-            files = db.execute(
-                "SELECT id, file_path FROM monitored_files"
-            ).fetchall()
-            for record in files:
-                try:
-                    digest, size = hash_file(record["file_path"])
-                    db.execute(
-                        "UPDATE monitored_files SET sha256 = ?, file_size = ? WHERE id = ?",
-                        (digest, size, record["id"]),
-                    )
-                    refreshed += 1
-                except OSError as exc:
-                    problems.append(record["file_path"] + ": " + str(exc))
-
             folders = db.execute(
-                "SELECT id, folder_path FROM monitored_folders"
+                "SELECT id, folder_path, folder_name FROM monitored_folders "
+                "ORDER BY folder_name COLLATE NOCASE"
             ).fetchall()
-            for folder in folders:
-                try:
-                    entries, errors = scan_folder(folder["folder_path"])
-                    if errors:
-                        problems.extend(errors)
-                        continue
+            files = db.execute(
+                "SELECT id, file_name FROM monitored_files ORDER BY file_name COLLATE NOCASE"
+            ).fetchall()
+        return render_template(
+            "scan.html",
+            folders=folders,
+            files=files,
+            mode="baseline",
+        )
+
+    @app.post("/monitor/baseline")
+    def save_browser_baseline():
+        try:
+            data = browser_request_data()
+            item_type = data.get("type")
+            records = validate_browser_files(data.get("files"))
+            if item_type == "folder":
+                folder_id = data.get("id")
+                if isinstance(folder_id, bool) or not isinstance(folder_id, int):
+                    raise ValueError("Choose a monitored folder.")
+                inventory = folder_inventory_for(records)
+                with connect_db(app.config["DATABASE"]) as db:
+                    folder = db.execute(
+                        "SELECT folder_path FROM monitored_folders WHERE id = ?",
+                        (folder_id,),
+                    ).fetchone()
+                    if not folder:
+                        raise ValueError("That monitored folder no longer exists.")
                     db.execute(
-                        "DELETE FROM folder_inventory WHERE folder_id = ?",
-                        (folder["id"],),
+                        "DELETE FROM folder_inventory WHERE folder_id = ?", (folder_id,)
                     )
                     db.executemany(
                         "INSERT INTO folder_inventory "
@@ -307,158 +452,180 @@ def create_app(test_config=None):
                         "VALUES (?, ?, ?, ?, ?, ?)",
                         [
                             (
-                                folder["id"],
-                                entry["path"],
-                                os.path.relpath(entry["path"], folder["folder_path"]),
-                                os.path.basename(entry["path"]),
-                                entry["sha256"] or "",
-                                entry["size"],
+                                folder_id,
+                                folder["folder_path"] + "/" + record["relative_path"],
+                                record["relative_path"],
+                                record["file_name"],
+                                record["sha256"],
+                                record["size"],
                             )
-                            for entry in entries
+                            for record in inventory.values()
                         ],
                     )
-                    refreshed += sum(1 for entry in entries if entry["kind"] == "file")
-                except OSError as exc:
-                    problems.append(folder["folder_path"] + ": " + str(exc))
-        if problems:
-            flash(
-                "Updated " + str(refreshed) + " baseline item(s); "
-                + str(len(problems))
-                + " item(s) were left unchanged because they could not be read.",
-                "warning",
-            )
-        else:
-            flash("Baseline updated for " + str(refreshed) + " item(s).", "success")
-        return redirect(url_for("monitor"))
+                message = "Folder baseline updated for " + str(len(records)) + " file(s)."
+            elif item_type == "file":
+                file_id = data.get("id")
+                if isinstance(file_id, bool) or not isinstance(file_id, int):
+                    raise ValueError("Choose a monitored file.")
+                if len(records) != 1:
+                    raise ValueError("Select exactly one file to update this baseline.")
+                with connect_db(app.config["DATABASE"]) as db:
+                    record = db.execute(
+                        "SELECT file_name FROM monitored_files WHERE id = ?", (file_id,)
+                    ).fetchone()
+                    if not record:
+                        raise ValueError("That monitored file no longer exists.")
+                    if record["file_name"] != records[0]["file_name"]:
+                        raise ValueError(
+                            "Select the same filename as the monitored file."
+                        )
+                    db.execute(
+                        "UPDATE monitored_files SET sha256 = ?, file_size = ? WHERE id = ?",
+                        (records[0]["sha256"], records[0]["size"], file_id),
+                    )
+                message = "File baseline updated."
+            else:
+                raise ValueError("Choose a monitored file or folder.")
+            return jsonify({"message": message, "redirect": url_for("monitor")})
+        except ValueError as exc:
+            return json_error(str(exc))
+
+    @app.get("/scan")
+    def scan_picker():
+        with connect_db(app.config["DATABASE"]) as db:
+            folders = db.execute(
+                "SELECT id, folder_path, folder_name FROM monitored_folders "
+                "ORDER BY folder_name COLLATE NOCASE"
+            ).fetchall()
+            files = db.execute(
+                "SELECT id, file_name FROM monitored_files ORDER BY file_name COLLATE NOCASE"
+            ).fetchall()
+        return render_template("scan.html", folders=folders, files=files, mode="scan")
 
     @app.post("/scan")
     def scan_now():
-        with connect_db(app.config["DATABASE"]) as db:
-            file_records = db.execute(
-                "SELECT file_path, sha256 FROM monitored_files"
-            ).fetchall()
-            folder_records = db.execute(
-                "SELECT id, folder_path FROM monitored_folders"
-            ).fetchall()
-            folder_paths = {folder["id"]: folder["folder_path"] for folder in folder_records}
-            legacy_files = db.execute(
-                "SELECT folder_id, relative_path FROM folder_inventory "
-                "WHERE sha256 != ''"
-            ).fetchall()
-            for record in legacy_files:
-                relative_dir = os.path.dirname(record["relative_path"])
-                while relative_dir and relative_dir != os.curdir:
-                    folder_path = folder_paths[record["folder_id"]]
-                    dir_path = os.path.join(folder_path, relative_dir)
-                    db.execute(
-                        "INSERT OR IGNORE INTO folder_inventory "
-                        "(folder_id, file_path, relative_path, file_name, sha256, file_size) "
-                        "VALUES (?, ?, ?, ?, '', 0)",
-                        (
-                            record["folder_id"],
-                            dir_path,
-                            relative_dir,
-                            os.path.basename(relative_dir),
-                        ),
-                    )
-                    parent_dir = os.path.dirname(relative_dir)
-                    if parent_dir == relative_dir:
-                        break
-                    relative_dir = parent_dir
-            inventory_records = db.execute(
-                "SELECT file_path, sha256 FROM folder_inventory"
-            ).fetchall()
-
-            baseline = {}
-            for record in file_records + inventory_records:
-                baseline.setdefault(record["file_path"], record["sha256"])
-
-            current = {}
-            scan_errors = []
-            for folder in folder_records:
-                entries, errors = scan_folder(folder["folder_path"])
-                for entry in entries:
-                    current.setdefault(entry["path"], entry)
-                scan_errors.extend(errors)
-
+        try:
+            data = browser_request_data()
+            item_type = data.get("type")
+            records = validate_browser_files(data.get("files"))
             details = []
-            for path, previous_hash in baseline.items():
-                entry = current.get(path)
-                if previous_hash == "":
-                    if entry is None:
-                        status, current_hash, message = "MISSING", None, "Folder"
-                    else:
-                        status, current_hash, message = "UNCHANGED", "", "Folder"
-                elif entry is None:
-                    if not os.path.exists(path):
-                        status, current_hash, message = "MISSING", None, None
-                    else:
-                        try:
-                            current_hash, size = hash_file(path)
-                            entry = {"sha256": current_hash, "size": size}
+            if item_type == "folder":
+                folder_id = data.get("id")
+                if isinstance(folder_id, bool) or not isinstance(folder_id, int):
+                    raise ValueError("Choose a monitored folder to scan.")
+                with connect_db(app.config["DATABASE"]) as db:
+                    folder = db.execute(
+                        "SELECT folder_path, folder_name FROM monitored_folders WHERE id = ?",
+                        (folder_id,),
+                    ).fetchone()
+                    if not folder:
+                        raise ValueError("That monitored folder no longer exists.")
+                    baseline_rows = db.execute(
+                        "SELECT relative_path, sha256 FROM folder_inventory "
+                        "WHERE folder_id = ?",
+                        (folder_id,),
+                    ).fetchall()
+                    baseline = {
+                        row["relative_path"].replace("\\", "/"): row["sha256"]
+                        for row in baseline_rows
+                    }
+                    current = {}
+                    for record in records:
+                        current[record["relative_path"]] = record
+                        parent = os.path.dirname(
+                            record["relative_path"].replace("/", os.sep)
+                        )
+                        while parent and parent != os.curdir:
+                            relative_dir = parent.replace(os.sep, "/")
+                            current.setdefault(
+                                relative_dir,
+                                {
+                                    "relative_path": relative_dir,
+                                    "sha256": "",
+                                    "size": 0,
+                                },
+                            )
+                            parent = os.path.dirname(parent)
+
+                    root_name = folder["folder_name"] or folder["folder_path"]
+                    for relative_path, previous_hash in baseline.items():
+                        entry = current.get(relative_path)
+                        if previous_hash == "":
+                            status = "UNCHANGED" if entry else "MISSING"
+                            current_hash = "" if entry else None
+                            message = "Folder"
+                        elif entry is None:
+                            status, current_hash, message = "MISSING", None, None
+                        else:
+                            current_hash = entry["sha256"]
                             status = (
-                                "UNCHANGED" if current_hash == previous_hash else "MODIFIED"
+                                "UNCHANGED"
+                                if current_hash == previous_hash
+                                else "MODIFIED"
                             )
                             message = None
-                        except OSError as exc:
-                            status, current_hash, message = "ERROR", None, str(exc)
-                else:
-                    current_hash = entry["sha256"]
+                        details.append(
+                            (
+                                root_name + "/" + relative_path,
+                                previous_hash or None,
+                                current_hash,
+                                status,
+                                message,
+                            )
+                        )
+                    for relative_path, entry in current.items():
+                        if relative_path not in baseline:
+                            details.append(
+                                (
+                                    root_name + "/" + relative_path,
+                                    None,
+                                    entry["sha256"] or None,
+                                    "NEW",
+                                    "Folder" if entry["sha256"] == "" else None,
+                                )
+                            )
+                    scan_id = persist_scan(db, details)
+            elif item_type == "file":
+                file_id = data.get("id")
+                if isinstance(file_id, bool) or not isinstance(file_id, int):
+                    raise ValueError("Choose a monitored file to scan.")
+                if len(records) != 1:
+                    raise ValueError("Select exactly one file to scan.")
+                with connect_db(app.config["DATABASE"]) as db:
+                    baseline = db.execute(
+                        "SELECT file_path, file_name, sha256 FROM monitored_files WHERE id = ?",
+                        (file_id,),
+                    ).fetchone()
+                    if not baseline:
+                        raise ValueError("That monitored file no longer exists.")
+                    selected = records[0]
+                    if baseline["file_name"] != selected["file_name"]:
+                        raise ValueError("Select the same filename as the monitored file.")
                     status = (
-                        "UNCHANGED" if current_hash == previous_hash else "MODIFIED"
+                        "UNCHANGED"
+                        if baseline["sha256"] == selected["sha256"]
+                        else "MODIFIED"
                     )
-                    message = None
-                details.append(
-                    (path, previous_hash, current_hash, status, message)
-                )
-
-            for path, entry in current.items():
-                if path not in baseline:
                     details.append(
                         (
-                            path,
+                            baseline["file_path"],
+                            baseline["sha256"],
+                            selected["sha256"],
+                            status,
                             None,
-                            entry["sha256"] if entry["kind"] == "file" else None,
-                            "NEW",
-                            "Folder" if entry["kind"] == "folder" else None,
                         )
                     )
-
-            detail_paths = {detail[0] for detail in details}
-            for error in scan_errors:
-                if error["path"] not in detail_paths:
-                    details.append((error["path"], None, None, "ERROR", error["message"]))
-                    detail_paths.add(error["path"])
-
-            counts = {
-                status: sum(1 for detail in details if detail[3] == status)
-                for status in ("UNCHANGED", "MODIFIED", "MISSING", "NEW", "ERROR")
-            }
-            cursor = db.execute(
-                "INSERT INTO scans "
-                "(scanned_at, total_checked, unchanged_count, modified_count, "
-                "missing_count, new_count, error_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    now_utc(),
-                    len(details),
-                    counts["UNCHANGED"],
-                    counts["MODIFIED"],
-                    counts["MISSING"],
-                    counts["NEW"],
-                    counts["ERROR"],
-                ),
+                    scan_id = persist_scan(db, details)
+            else:
+                raise ValueError("Choose a monitored file or folder to scan.")
+            return jsonify(
+                {
+                    "message": "Integrity check complete.",
+                    "redirect": url_for("scan_results", scan_id=scan_id),
+                }
             )
-            scan_id = cursor.lastrowid
-            db.executemany(
-                "INSERT INTO scan_details "
-                "(scan_id, file_path, previous_hash, current_hash, status, message) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                [
-                    (scan_id, path, previous, current_hash, status, message)
-                    for path, previous, current_hash, status, message in details
-                ],
-            )
-        return redirect(url_for("scan_results", scan_id=scan_id))
+        except ValueError as exc:
+            return json_error(str(exc))
 
     @app.get("/results")
     @app.get("/results/<int:scan_id>")
@@ -473,9 +640,12 @@ def create_app(test_config=None):
             details = []
             if scan:
                 details = db.execute(
-                    "SELECT * FROM scan_details WHERE scan_id = ? "
+                    "SELECT d.*, COALESCE(NULLIF(d.display_path, ''), mf.file_name, "
+                    "d.file_path) AS display_path "
+                    "FROM scan_details d LEFT JOIN monitored_files mf "
+                    "ON mf.file_path = d.file_path WHERE d.scan_id = ? "
                     "ORDER BY CASE status WHEN 'MODIFIED' THEN 1 WHEN 'MISSING' THEN 2 "
-                    "WHEN 'NEW' THEN 3 WHEN 'ERROR' THEN 4 ELSE 5 END, file_path",
+                    "WHEN 'NEW' THEN 3 WHEN 'ERROR' THEN 4 ELSE 5 END, d.file_path",
                     (scan["id"],),
                 ).fetchall()
         if scan_id is not None and not scan:
