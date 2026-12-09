@@ -18,12 +18,12 @@ FileGuard is intended for local use and information-security coursework. It stor
 ## Technology
 
 - Python 3.9+
-- Flask
+- Flask and Gunicorn
 - HTML5, CSS3, and vanilla JavaScript
 - SQLite (`sqlite3`)
 - SHA-256 (`hashlib`)
 
-The only third-party Python dependency is Flask, listed in [requirements.txt](./requirements.txt). SQLite, hashing, and the test runner use Python's standard library.
+Flask and Gunicorn are listed in [requirements.txt](./requirements.txt). SQLite, hashing, and the test runner use Python's standard library.
 
 ## Installation and local use
 
@@ -50,7 +50,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser. The app binds to loopback by default. If port 5000 is already occupied, stop the other local service and retry; FileGuard will not silently switch ports.
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser when using the default local port. The app listens on all network interfaces and uses the `PORT` environment variable when set; otherwise, it defaults to port 5000. Railway starts the app with Gunicorn using the platform-provided port.
 
 By default, the SQLite database is `instance/fileguard.db`. This local database is excluded from Git so your scan history and monitored paths are not uploaded; keep it on your machine and back it up separately if needed. To choose another persistent location, configure `FILEGUARD_DATABASE`. For production, set `FILEGUARD_ENV=production` and provide a private, persistent `FILEGUARD_SECRET_KEY`; production startup fails if the key is missing. Do not commit `.env` files or secrets.
 

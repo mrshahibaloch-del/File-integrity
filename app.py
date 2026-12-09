@@ -10,8 +10,8 @@ from integrity import hash_file, scan_folder
 
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-HOST = "127.0.0.1"
-PORT = 5000
+HOST = "0.0.0.0"
+PORT = int(os.environ.get("PORT", 5000))
 
 
 def ensure_port_available(host=HOST, port=PORT):
