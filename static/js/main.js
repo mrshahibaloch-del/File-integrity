@@ -22,6 +22,31 @@
   }
   applyTheme(savedTheme === "dark" ? "dark" : "light");
 
+  const resultFilters = document.querySelectorAll("[data-result-filter]");
+  const resultRows = document.querySelectorAll("[data-result-row]");
+  const visibleCount = document.querySelector("[data-visible-count]");
+  const filteredEmpty = document.querySelector("[data-filtered-empty]");
+
+  resultFilters.forEach(function (button) {
+    button.addEventListener("click", function () {
+      const selectedStatus = button.dataset.resultFilter;
+      let visibleRows = 0;
+      resultFilters.forEach(function (filter) {
+        const isActive = filter === button;
+        filter.classList.toggle("active", isActive);
+        filter.setAttribute("aria-pressed", String(isActive));
+      });
+      resultRows.forEach(function (row) {
+        const isVisible =
+          selectedStatus === "ALL" || row.dataset.resultStatus === selectedStatus;
+        row.hidden = !isVisible;
+        if (isVisible) visibleRows += 1;
+      });
+      if (visibleCount) visibleCount.textContent = String(visibleRows);
+      if (filteredEmpty) filteredEmpty.hidden = visibleRows !== 0;
+    });
+  });
+
   if (toggle) {
     toggle.addEventListener("click", function () {
       const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";

@@ -12,6 +12,7 @@ The browser reads selected file contents and calculates SHA-256 locally. Only ha
 - Detection of unchanged, modified, missing, and new files; new folders and their contents are detected recursively.
 - New discoveries stay marked `NEW` until you explicitly update the baseline.
 - SQLite scan history with per-item details.
+- Scan results with status filters and consistent color-coded summaries.
 - Responsive interface with persistent light and dark themes.
 - Files are read only after the user selects them in the browser; FileGuard does not scan the whole computer.
 
@@ -68,6 +69,8 @@ An HTML folder picker exposes files, not empty directories. Therefore, a truly e
 4. Matching hashes are `UNCHANGED`; different hashes are `MODIFIED`; absent baseline items are `MISSING`; and items newly found under a monitored folder are `NEW`.
 5. Scan summaries and item-level results are stored in SQLite and can be revisited in Scan History.
 6. Newly detected items remain `NEW` on subsequent scans until you explicitly update the baseline.
+
+Scan status colors are consistent across results, dashboard, monitoring, and history: `UNCHANGED` is green, `NEW` is blue, `MODIFIED` is amber, and `MISSING` is red. Scan Results includes filters for each of these statuses.
 
 Unreadable or invalid selections are reported and do not silently replace baseline records. A check only covers the monitored location selected for that check. The server never attempts to resolve a browser-selected path against its own filesystem.
 

@@ -124,6 +124,92 @@ class FileGuardWorkflowTests(unittest.TestCase):
             ).fetchone()["status"]
         self.assertEqual(latest_status, "UNCHANGED")
 
+    def test_all_scan_statuses_render_with_distinct_labels_and_filters(self):
+        baseline = [
+            self.browser_file("unchanged.txt", "same"),
+            self.browser_file("modified.txt", "before"),
+            self.browser_file("missing.txt", "removed"),
+        ]
+        self.assertEqual(self.add_browser_folder("colors", baseline).status_code, 201)
+        current = [
+            self.browser_file("unchanged.txt", "same"),
+            self.browser_file("modified.txt", "after"),
+            self.browser_file("new.txt", "added"),
+        ]
+        scan_response = self.client.post(
+            "/scan",
+            json={
+                "type": "folder",
+                "id": self._folder_id(),
+                "files": current,
+            },
+        )
+        self.assertEqual(scan_response.status_code, 200)
+
+        results = self.client.get(scan_response.get_json()["redirect"])
+        self.assertEqual(results.status_code, 200)
+        stylesheet_response = self.client.get("/static/css/style.css")
+        stylesheet = stylesheet_response.data
+        stylesheet_response.close()
+        colors = {
+            "UNCHANGED": "green",
+            "NEW": "blue",
+            "MODIFIED": "orange",
+            "MISSING": "red",
+        }
+        for status in ("UNCHANGED", "NEW", "MODIFIED", "MISSING"):
+            status_bytes = status.encode("ascii")
+            self.assertIn(b'data-result-status="' + status_bytes + b'"', results.data)
+            status_slug = status.lower().encode("ascii")
+            color = colors[status].encode("ascii")
+            dot_rule = (
+                b".status-"
+                + status_slug
+                + b" { background: var(--"
+                + color
+                + b"); }"
+            )
+            badge_rule = (
+                b".status-pill.status-"
+                + status_slug
+                + b" { background: var(--"
+                + color
+                + b"-soft); color: var(--"
+                + color
+                + b"); }"
+            )
+            row_rule = (
+                b".result-"
+                + status_slug
+                + b" td { background: var(--"
+                + color
+                + b"-soft); }"
+            )
+            self.assertIn(b'class="result-' + status_slug + b'"', results.data)
+            self.assertIn(b'class="status-pill status-' + status_slug + b'"', results.data)
+            self.assertIn(b'data-result-filter="' + status_bytes + b'"', results.data)
+            self.assertIn(dot_rule, stylesheet)
+            self.assertIn(badge_rule, stylesheet)
+            self.assertIn(row_rule, stylesheet)
+        self.assertIn(b"Total scanned files", results.data)
+        self.assertIn(b"<strong>4</strong>", results.data)
+        self.assertIn(b"No files match this status", results.data)
+
+        dashboard = self.client.get("/")
+        self.assertIn(b"metric-icon icon-orange", dashboard.data)
+        self.assertIn(b"metric-icon icon-red", dashboard.data)
+        self.assertIn(b"metric-icon icon-blue", dashboard.data)
+        history = self.client.get("/history")
+        self.assertIn(b"count-orange", history.data)
+        self.assertIn(b"count-red", history.data)
+        self.assertIn(b"count-blue", history.data)
+        monitor = self.client.get("/monitor")
+        for status in ("UNCHANGED", "NEW", "MODIFIED", "MISSING"):
+            self.assertIn(
+                b'class="status-pill status-' + status.lower().encode("ascii") + b'"',
+                monitor.data,
+            )
+
     def test_new_nested_items_remain_new_until_browser_baseline_update(self):
         initial = [
             self.browser_file("first.txt", "one"),
