@@ -79,7 +79,6 @@ def create_app(test_config=None):
     app.jinja_env.filters["path_basename"] = lambda path: os.path.basename(
         path.replace("\\", "/")
     )
-
     def now_utc():
         return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -103,6 +102,7 @@ def create_app(test_config=None):
             segments = relative_path.split("/")
             if (
                 relative_path.startswith("/")
+                or re.match(r"^[a-zA-Z]:", relative_path)
                 or any(segment in ("", ".", "..") for segment in segments)
             ):
                 raise ValueError("A selected file has an invalid relative path.")
@@ -337,9 +337,9 @@ def create_app(test_config=None):
                     "VALUES (?, ?, ?, ?, ?)",
                     (name.strip(), file_key, digest.lower(), size, now_utc()),
                 )
-            return jsonify(
-                {"message": "File added and its SHA-256 baseline saved."}
-            ), 201
+            message = "File added and its SHA-256 baseline saved."
+            flash(message, "success")
+            return jsonify({"message": message}), 201
         except ValueError as exc:
             return json_error(str(exc))
         except Exception as exc:
@@ -378,11 +378,17 @@ def create_app(test_config=None):
                         for entry in inventory.values()
                     ],
                 )
+            message = (
+                "Folder "
+                + folder_name
+                + " added; "
+                + str(len(files))
+                + " file(s) saved as the baseline."
+            )
+            flash(message, "success")
             return jsonify(
                 {
-                    "message": "Folder added; "
-                    + str(len(files))
-                    + " file(s) saved as the baseline.",
+                    "message": message,
                     "file_count": len(files),
                 }
             ), 201
@@ -486,6 +492,7 @@ def create_app(test_config=None):
                 message = "File baseline updated."
             else:
                 raise ValueError("Choose a monitored file or folder.")
+            flash(message, "success")
             return jsonify({"message": message, "redirect": url_for("monitor")})
         except ValueError as exc:
             return json_error(str(exc))
@@ -509,6 +516,7 @@ def create_app(test_config=None):
             item_type = data.get("type")
             records = validate_browser_files(data.get("files"))
             details = []
+            scan_label = "monitored location"
             if item_type == "folder":
                 folder_id = data.get("id")
                 if isinstance(folder_id, bool) or not isinstance(folder_id, int):
@@ -520,41 +528,24 @@ def create_app(test_config=None):
                     ).fetchone()
                     if not folder:
                         raise ValueError("That monitored folder no longer exists.")
+                    scan_label = folder["folder_name"] or "monitored folder"
                     baseline_rows = db.execute(
                         "SELECT relative_path, sha256 FROM folder_inventory "
-                        "WHERE folder_id = ?",
+                        "WHERE folder_id = ? AND sha256 != ''",
                         (folder_id,),
                     ).fetchall()
                     baseline = {
                         row["relative_path"].replace("\\", "/"): row["sha256"]
                         for row in baseline_rows
                     }
-                    current = {}
-                    for record in records:
-                        current[record["relative_path"]] = record
-                        parent = os.path.dirname(
-                            record["relative_path"].replace("/", os.sep)
-                        )
-                        while parent and parent != os.curdir:
-                            relative_dir = parent.replace(os.sep, "/")
-                            current.setdefault(
-                                relative_dir,
-                                {
-                                    "relative_path": relative_dir,
-                                    "sha256": "",
-                                    "size": 0,
-                                },
-                            )
-                            parent = os.path.dirname(parent)
+                    current = {
+                        record["relative_path"]: record for record in records
+                    }
 
                     root_name = folder["folder_name"] or folder["folder_path"]
                     for relative_path, previous_hash in baseline.items():
                         entry = current.get(relative_path)
-                        if previous_hash == "":
-                            status = "UNCHANGED" if entry else "MISSING"
-                            current_hash = "" if entry else None
-                            message = "Folder"
-                        elif entry is None:
+                        if entry is None:
                             status, current_hash, message = "MISSING", None, None
                         else:
                             current_hash = entry["sha256"]
@@ -579,9 +570,9 @@ def create_app(test_config=None):
                                 (
                                     root_name + "/" + relative_path,
                                     None,
-                                    entry["sha256"] or None,
+                                    entry["sha256"],
                                     "NEW",
-                                    "Folder" if entry["sha256"] == "" else None,
+                                    None,
                                 )
                             )
                     scan_id = persist_scan(db, details)
@@ -598,6 +589,7 @@ def create_app(test_config=None):
                     ).fetchone()
                     if not baseline:
                         raise ValueError("That monitored file no longer exists.")
+                    scan_label = baseline["file_name"]
                     selected = records[0]
                     if baseline["file_name"] != selected["file_name"]:
                         raise ValueError("Select the same filename as the monitored file.")
@@ -618,9 +610,11 @@ def create_app(test_config=None):
                     scan_id = persist_scan(db, details)
             else:
                 raise ValueError("Choose a monitored file or folder to scan.")
+            message = "Integrity check complete for " + scan_label + "."
+            flash(message, "success")
             return jsonify(
                 {
-                    "message": "Integrity check complete.",
+                    "message": message,
                     "redirect": url_for("scan_results", scan_id=scan_id),
                 }
             )

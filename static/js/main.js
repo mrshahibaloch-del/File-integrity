@@ -65,10 +65,36 @@
     });
   });
 
+  document.querySelectorAll("[data-folder-picker]").forEach(function (picker) {
+    picker.addEventListener("change", function () {
+      const form = picker.closest("form");
+      const status = form && form.querySelector("[data-browser-status]");
+      const progress = form && form.querySelector("[data-scan-progress]");
+      const files = picker.files;
+      if (progress) {
+        progress.hidden = true;
+        progress.value = 0;
+      }
+      if (!status) return;
+      status.removeAttribute("data-state");
+      status.removeAttribute("aria-busy");
+      if (!files || !files.length) {
+        status.textContent = "Choose a non-empty folder to continue.";
+        return;
+      }
+      const path = files[0].webkitRelativePath || "";
+      const folderName = path.split("/")[0];
+      status.textContent = folderName
+        ? "Selected folder \"" + folderName + "\" · " + files.length + " file(s)."
+        : "Selected " + files.length + " file(s).";
+    });
+  });
+
   function selectedFiles(form, isFolder) {
     const picker = form.querySelector(
       isFolder ? "[data-folder-picker]" : "[data-file-picker]"
     );
+    const progress = form.querySelector("[data-scan-progress]");
     if (!picker || !picker.files || !picker.files.length) {
       throw new Error("No files were selected. Choose a file or a non-empty folder.");
     }
@@ -78,6 +104,10 @@
       );
     }
     const files = Array.from(picker.files);
+    if (progress) {
+      progress.max = files.length;
+      progress.value = 0;
+    }
     const rootName = isFolder
       ? (files[0].webkitRelativePath || "").split("/")[0]
       : "";
@@ -96,7 +126,16 @@
         }
         const status = form.querySelector("[data-browser-status]");
         if (status) {
-          status.textContent = "Hashing " + (index + 1) + " of " + files.length + ": " + relativePath;
+          status.textContent = isFolder
+            ? "Hashing folder \"" +
+              rootName +
+              "\" · " +
+              (index + 1) +
+              " of " +
+              files.length +
+              ": " +
+              relativePath
+            : "Hashing " + (index + 1) + " of " + files.length + ": " + relativePath;
         }
         let buffer;
         try {
@@ -115,6 +154,7 @@
           sha256: digest,
           size: file.size
         });
+        if (progress) progress.value = index + 1;
       }
       return { rootName: rootName, records: records };
     })();
@@ -129,12 +169,46 @@
       const isAdd = action.startsWith("add-");
       const isBaseline = action.startsWith("baseline-");
       const status = form.querySelector("[data-browser-status]");
+      const progress = form.querySelector("[data-scan-progress]");
+      const target = form.querySelector("[data-target-id]");
       const submit = form.querySelector('button[type="submit"]');
       if (submit) submit.disabled = true;
-      if (status) status.textContent = "Preparing selected file hashes…";
+      if (status) {
+        status.dataset.state = "progress";
+        status.setAttribute("aria-busy", "true");
+        status.textContent = "Preparing selected file hashes…";
+      }
+      if (progress) {
+        progress.hidden = false;
+        progress.max = 1;
+        progress.value = 0;
+      }
       try {
         const selection = await selectedFiles(form, isFolder);
         const payload = { files: selection.records };
+        let targetName = "";
+        if (target && target.selectedIndex >= 0) {
+          targetName = target.options[target.selectedIndex].textContent.trim();
+        }
+        const selectedName = isFolder
+          ? selection.rootName
+          : selection.records[0].relative_path;
+        if (status) {
+          if (isAdd) {
+            status.textContent = "Saving baseline for \"" + selectedName + "\"…";
+          } else if (isBaseline) {
+            status.textContent = "Updating baseline for \"" + selectedName + "\"…";
+          } else if (isFolder) {
+            status.textContent =
+              "Comparing selected folder \"" +
+              selectedName +
+              "\" with monitored baseline \"" +
+              targetName +
+              "\"…";
+          } else {
+            status.textContent = "Checking \"" + selectedName + "\" against its baseline…";
+          }
+        }
         if (action === "add-file") {
           payload.file_name = selection.records[0].relative_path;
           if (selection.records.length !== 1) {
@@ -145,7 +219,6 @@
         } else if (action === "add-folder") {
           payload.folder_name = selection.rootName;
         } else {
-          const target = form.querySelector("[data-target-id]");
           if (!target) throw new Error("Choose a monitored location.");
           payload.id = Number(target.value);
           payload.type = isFolder ? "folder" : "file";
@@ -158,21 +231,50 @@
           : isBaseline
             ? "/monitor/baseline"
             : "/scan";
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        const result = await response.json();
+        let response;
+        try {
+          response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+        } catch (error) {
+          throw new Error("Could not reach FileGuard. Check your connection and try again.");
+        }
+        let result;
+        try {
+          result = await response.json();
+        } catch (error) {
+          throw new Error(
+            response.ok
+              ? "FileGuard returned an unreadable response. Please try again."
+              : "The request failed (HTTP " +
+                  response.status +
+                  "). Check the connection and try again."
+          );
+        }
         if (!response.ok) throw new Error(result.error || "The request could not be completed.");
-        if (status) status.textContent = result.message || "Complete.";
+        if (status) {
+          status.dataset.state = "success";
+          status.removeAttribute("aria-busy");
+          status.textContent = result.message || "Complete.";
+        }
         if (isAdd) {
           window.location.assign("/monitor");
         } else {
           window.location.assign(result.redirect);
         }
       } catch (error) {
-        if (status) status.textContent = error.message || "The selected files could not be processed.";
+        if (status) {
+          status.dataset.state = "error";
+          status.removeAttribute("aria-busy");
+          status.textContent =
+            error.message || "The selected files could not be processed.";
+        }
+        if (progress) {
+          progress.hidden = true;
+          progress.value = 0;
+        }
       } finally {
         if (submit) submit.disabled = false;
       }

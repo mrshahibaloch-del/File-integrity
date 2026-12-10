@@ -11,13 +11,13 @@
 <section class="page-heading">
   <p class="eyebrow">{% if mode == "baseline" %}REPLACE SAVED HASHES{% else %}BROWSER-BASED CHECK{% endif %}</p>
   <h1>{{ page_title }}</h1>
-  <p class="page-subtitle">{% if mode == "baseline" %}Select the original file or folder again. Its new hashes replace the saved baseline.{% else %}Checks one monitored location at a time; repeat for each location. Select it on this device and the browser will read and hash it. The server cannot access your local disk.{% endif %}</p>
+  <p class="page-subtitle">{% if mode == "baseline" %}Select the original file or folder again. Its new hashes replace the saved baseline.{% else %}Select a folder on Monitor Files to create its baseline. For a comparison scan, select that monitored folder and choose the same folder on this device again. Your browser requires a fresh selection for every scan; FileGuard cannot reopen local folders.{% endif %}</p>
 </section>
 {% if folders or files %}
   {% if folders %}
   <section class="surface-card add-card browser-scan-card">
     <h2>Monitored folders</h2>
-    <p class="page-subtitle">Choose one folder baseline, then select that folder from your computer. Nested files are included.</p>
+    <p class="page-subtitle">{% if mode == "baseline" %}Choose a folder baseline, then select its original folder from your computer. Nested files are included.{% else %}Choose a monitored folder, then select the same folder from your computer. Nested files are included in the comparison.{% endif %}</p>
     <form action="{% if mode == 'baseline' %}{{ url_for('save_browser_baseline') }}{% else %}{{ url_for('scan_now') }}{% endif %}" method="post" class="path-form" data-browser-action="{{ action_prefix }}-folder"{% if mode == "baseline" %} data-confirm="Replace the saved folder baseline with the selected files?"{% endif %}>
       <label for="scan-folder-target">Monitored folder</label>
       <select id="scan-folder-target" data-target-id required>
@@ -25,9 +25,10 @@
       </select>
       <label for="scan-folder-picker">Select folder</label>
       <input id="scan-folder-picker" type="file" webkitdirectory directory multiple data-folder-picker>
-      <small>Only the selected folder's relative paths and SHA-256 hashes are sent. Empty folders cannot be represented by this browser picker.</small>
+      <small>The selected folder is compared with this saved baseline. The browser asks you to select it again for every scan. Only relative paths and SHA-256 hashes are sent; empty folders cannot be represented by this picker.</small>
+      <progress class="scan-progress" data-scan-progress max="1" value="0" aria-label="Folder hashing progress" hidden></progress>
       <p class="browser-status" data-browser-status role="status" aria-live="polite"></p>
-      <button class="button button-primary" type="submit">{% if mode == "baseline" %}Update folder baseline{% else %}Scan folder{% endif %}</button>
+      <button class="button button-primary scan-folder-button" type="submit">{% if mode == "baseline" %}Update folder baseline{% else %}Scan Folder{% endif %}</button>
     </form>
   </section>
   {% endif %}
@@ -42,6 +43,7 @@
       </select>
       <label for="scan-file-picker">Select file</label>
       <input id="scan-file-picker" type="file" required data-file-picker>
+      <progress class="scan-progress" data-scan-progress max="1" value="0" aria-label="File hashing progress" hidden></progress>
       <p class="browser-status" data-browser-status role="status" aria-live="polite"></p>
       <button class="button button-primary" type="submit">{% if mode == "baseline" %}Update file baseline{% else %}Scan file{% endif %}</button>
     </form>

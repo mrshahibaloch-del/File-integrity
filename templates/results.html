@@ -11,10 +11,6 @@
 </section>
 {% if scan %}
 <section class="result-summary-grid" aria-label="Scan summary">
-  <article class="result-summary">
-    <span>Total scanned files</span>
-    <strong>{{ scan.total_checked }}</strong>
-  </article>
   <article class="result-summary status-text-unchanged">
     <span>Unchanged</span>
     <strong>{{ scan.unchanged_count }}</strong>
@@ -39,6 +35,7 @@
   </div>
   {% if details %}
   <div class="results-toolbar">
+    <span class="results-record-count">{{ scan.total_checked }} item(s) checked</span>
     <div class="result-filters" role="group" aria-label="Filter scan results">
       <button class="result-filter active" type="button" data-result-filter="ALL" aria-pressed="true">All</button>
       <button class="result-filter" type="button" data-result-filter="UNCHANGED" aria-pressed="false">Unchanged</button>
@@ -50,7 +47,7 @@
   </div>
   <div class="table-wrap">
     <table class="results-table">
-      <thead><tr><th>FILE / FOLDER PATH</th><th>PREVIOUS HASH</th><th>CURRENT HASH</th><th>STATUS</th></tr></thead>
+      <thead><tr><th>FILE NAME</th><th>RELATIVE PATH</th><th>PREVIOUS HASH</th><th>CURRENT HASH</th><th>STATUS</th></tr></thead>
       <tbody>
       {% for item in details %}
         <tr class="result-{{ item.status|lower }}" data-result-row data-result-status="{{ item.status }}">
@@ -60,11 +57,11 @@
               <span>
                 <strong>{{ item.display_path|path_basename }}</strong>
                 {% if item.message == 'Folder' %}<small>Folder</small>{% endif %}
-                {% if item.display_path != item.display_path|path_basename %}<small>{{ item.display_path }}</small>{% endif %}
                 {% if item.message and item.message != 'Folder' %}<small class="error-message">{{ item.message }}</small>{% endif %}
               </span>
             </div>
           </td>
+          <td data-label="Relative path">{{ item.display_path.split('/', 1)|last }}</td>
           <td class="hash-cell" data-label="Previous hash">{{ item.previous_hash or '—' }}</td>
           <td class="hash-cell" data-label="Current hash">{{ item.current_hash or '—' }}</td>
           <td data-label="Status"><span class="status-pill status-{{ item.status|lower }}">{{ item.status|title }}</span></td>

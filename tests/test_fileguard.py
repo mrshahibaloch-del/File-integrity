@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import sqlite3
 import socket
 import tempfile
@@ -37,6 +38,27 @@ class FileGuardWorkflowTests(unittest.TestCase):
             "sha256": hashlib.sha256(content_bytes).hexdigest(),
             "size": len(content_bytes),
         }
+
+    @staticmethod
+    def folder_snapshot(folder_path, windows_paths=False):
+        snapshot = []
+        for current_dir, _, file_names in os.walk(folder_path):
+            for file_name in file_names:
+                file_path = os.path.join(current_dir, file_name)
+                relative_path = os.path.relpath(file_path, folder_path).replace(
+                    os.sep, "/"
+                )
+                if windows_paths:
+                    relative_path = relative_path.replace("/", "\\")
+                digest, size = hash_file(file_path)
+                snapshot.append(
+                    {
+                        "relative_path": relative_path,
+                        "sha256": digest,
+                        "size": size,
+                    }
+                )
+        return sorted(snapshot, key=lambda record: record["relative_path"])
 
     def add_browser_folder(self, name, files):
         return self.client.post(
@@ -79,8 +101,8 @@ class FileGuardWorkflowTests(unittest.TestCase):
         scan_url = result_response.get_json()["redirect"]
         details_response = self.client.get(scan_url)
         self.assertEqual(details_response.status_code, 200)
-        self.assertIn(b"watched/nested/unchanged.txt", details_response.data)
-        self.assertIn(b"watched/nested/new.txt", details_response.data)
+        self.assertIn(b"nested/unchanged.txt", details_response.data)
+        self.assertIn(b"nested/new.txt", details_response.data)
 
         with connect_db(self.database_path) as db:
             scan = db.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 1").fetchone()
@@ -191,8 +213,16 @@ class FileGuardWorkflowTests(unittest.TestCase):
             self.assertIn(dot_rule, stylesheet)
             self.assertIn(badge_rule, stylesheet)
             self.assertIn(row_rule, stylesheet)
-        self.assertIn(b"Total scanned files", results.data)
-        self.assertIn(b"<strong>4</strong>", results.data)
+        self.assertIn(b"4 item(s) checked", results.data)
+        summary = re.search(
+            rb'<section class="result-summary-grid".*?</section>',
+            results.data,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary.group().count(b'<article class="result-summary'), 4)
+        self.assertIn(b"FILE NAME", results.data)
+        self.assertIn(b"RELATIVE PATH", results.data)
         self.assertIn(b"No files match this status", results.data)
 
         dashboard = self.client.get("/")
@@ -209,6 +239,145 @@ class FileGuardWorkflowTests(unittest.TestCase):
                 b'class="status-pill status-' + status.lower().encode("ascii") + b'"',
                 monitor.data,
             )
+
+    def test_nested_physical_folder_statuses_and_summary_counts(self):
+        nested_dir = os.path.join(self.files_dir, "nested", "deep")
+        os.makedirs(nested_dir)
+        stable_path = os.path.join(nested_dir, "stable.txt")
+        removed_path = os.path.join(self.files_dir, "remove.txt")
+        kept_path = os.path.join(self.files_dir, "keep.txt")
+        with open(stable_path, "w", encoding="utf-8") as file_handle:
+            file_handle.write("original")
+        with open(removed_path, "w", encoding="utf-8") as file_handle:
+            file_handle.write("will be removed")
+        with open(kept_path, "w", encoding="utf-8") as file_handle:
+            file_handle.write("unchanged")
+
+        baseline = self.folder_snapshot(self.files_dir, windows_paths=True)
+        added = self.add_browser_folder("watched", baseline)
+        self.assertEqual(added.status_code, 201)
+        folder_id = self._folder_id()
+        scan_picker = self.client.get("/scan")
+        self.assertIn(b"same folder from your computer", scan_picker.data)
+        self.assertIn(b"fresh selection for every scan", scan_picker.data)
+        self.assertIn(b"Scan Folder", scan_picker.data)
+        self.assertIn(b"data-scan-progress", scan_picker.data)
+        self.assertIn(b"Folder watched added", scan_picker.data)
+        status_fields = {
+            "UNCHANGED": "unchanged_count",
+            "NEW": "new_count",
+            "MODIFIED": "modified_count",
+            "MISSING": "missing_count",
+        }
+
+        def scan_and_verify(expected_file_statuses):
+            scan_response = self.client.post(
+                "/scan",
+                json={
+                    "type": "folder",
+                    "id": folder_id,
+                    "files": self.folder_snapshot(self.files_dir),
+                },
+            )
+            self.assertEqual(scan_response.status_code, 200)
+            scan_page = self.client.get(scan_response.get_json()["redirect"])
+            self.assertEqual(scan_page.status_code, 200)
+            self.assertIn(b"Integrity check complete for watched.", scan_page.data)
+
+            with connect_db(self.database_path) as db:
+                scan = db.execute(
+                    "SELECT * FROM scans ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                details = db.execute(
+                    "SELECT file_path, status, message FROM scan_details "
+                    "WHERE scan_id = ?",
+                    (scan["id"],),
+                ).fetchall()
+
+            displayed_file_statuses = {
+                detail["file_path"][len("watched/") :]: detail["status"]
+                for detail in details
+                if detail["message"] != "Folder"
+            }
+            self.assertEqual(len(details), len(expected_file_statuses))
+            self.assertTrue(all(detail["message"] != "Folder" for detail in details))
+            self.assertEqual(displayed_file_statuses, expected_file_statuses)
+            for detail in details:
+                self.assertNotIn("\\", detail["file_path"])
+                self.assertNotIn(":", detail["file_path"])
+
+            actual_status_counts = {
+                status: sum(1 for detail in details if detail["status"] == status)
+                for status in status_fields
+            }
+            stored_status_counts = {
+                status: scan[field] for status, field in status_fields.items()
+            }
+            self.assertEqual(actual_status_counts, stored_status_counts)
+            self.assertEqual(scan["total_checked"], len(details))
+            self.assertEqual(scan_page.data.count(b"data-result-row"), len(details))
+
+            summary = re.search(
+                rb'<section class="result-summary-grid".*?</section>',
+                scan_page.data,
+                re.DOTALL,
+            )
+            self.assertIsNotNone(summary)
+            summary_counts = [
+                int(value)
+                for value in re.findall(rb"<strong>(\d+)</strong>", summary.group())
+            ]
+            self.assertEqual(
+                summary_counts,
+                [
+                    stored_status_counts["UNCHANGED"],
+                    stored_status_counts["NEW"],
+                    stored_status_counts["MODIFIED"],
+                    stored_status_counts["MISSING"],
+                ],
+            )
+            for status in status_fields:
+                self.assertIn(
+                    b'data-result-filter="' + status.encode("ascii") + b'"',
+                    scan_page.data,
+                )
+            return scan_page.data
+
+        unchanged_statuses = {
+            "nested/deep/stable.txt": "UNCHANGED",
+            "remove.txt": "UNCHANGED",
+            "keep.txt": "UNCHANGED",
+        }
+        unchanged_page = scan_and_verify(unchanged_statuses)
+        for path in unchanged_statuses:
+            self.assertIn(
+                b'data-result-status="UNCHANGED"', unchanged_page
+            )
+            self.assertIn(path.encode("ascii"), unchanged_page)
+
+        new_path = os.path.join(self.files_dir, "nested", "new.txt")
+        with open(new_path, "w", encoding="utf-8") as file_handle:
+            file_handle.write("new file")
+        new_statuses = dict(unchanged_statuses)
+        new_statuses["nested/new.txt"] = "NEW"
+        new_page = scan_and_verify(new_statuses)
+        self.assertIn(b'data-result-status="NEW"', new_page)
+        self.assertIn(b"nested/new.txt", new_page)
+
+        with open(stable_path, "w", encoding="utf-8") as file_handle:
+            file_handle.write("changed content")
+        modified_statuses = dict(new_statuses)
+        modified_statuses["nested/deep/stable.txt"] = "MODIFIED"
+        modified_page = scan_and_verify(modified_statuses)
+        self.assertIn(b'data-result-status="MODIFIED"', modified_page)
+        self.assertIn(b"nested/deep/stable.txt", modified_page)
+
+        os.remove(removed_path)
+        missing_statuses = dict(modified_statuses)
+        missing_statuses["remove.txt"] = "MISSING"
+        missing_page = scan_and_verify(missing_statuses)
+        self.assertIn(b'data-result-status="MISSING"', missing_page)
+        self.assertIn(b"remove.txt", missing_page)
 
     def test_new_nested_items_remain_new_until_browser_baseline_update(self):
         initial = [
@@ -340,6 +509,17 @@ class FileGuardWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(invalid.status_code, 400)
         self.assertIn("invalid relative path", invalid.get_json()["error"])
+        absolute_windows_path = self.client.post(
+            "/monitor/add-folder",
+            json={
+                "folder_name": "absolute",
+                "files": [self.browser_file(r"C:\outside.txt", "x")],
+            },
+        )
+        self.assertEqual(absolute_windows_path.status_code, 400)
+        self.assertIn(
+            "invalid relative path", absolute_windows_path.get_json()["error"]
+        )
 
     def _folder_id(self):
         with connect_db(self.database_path) as db:

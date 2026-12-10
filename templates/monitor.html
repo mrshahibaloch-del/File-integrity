@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-heading">
   <p class="eyebrow">PROTECTED LOCATIONS</p><h1>Monitor Files</h1>
-  <p class="page-subtitle">Choose files or folders on your device. Your browser hashes them locally; only filenames, sizes, relative paths, and hashes are saved.</p>
+  <p class="page-subtitle">Choose a file or folder to create its baseline. For each folder scan, select the same folder again; your browser requires a fresh selection each time. File contents stay on your device.</p>
 </section>
 <section class="add-grid">
   <article class="surface-card add-card">
@@ -11,7 +11,7 @@
     <form action="{{ url_for('add_file') }}" method="post" class="path-form" data-browser-action="add-file"><label for="file-picker">Choose a file</label><div class="input-action"><input id="file-picker" type="file" required data-file-picker><button class="button button-primary" type="submit">Add file</button></div><small>The file is hashed in your browser. Its contents are never uploaded.</small><p class="browser-status" data-browser-status role="status" aria-live="polite"></p></form>
   </article>
   <article class="surface-card add-card">
-    <div class="add-card-heading"><span class="metric-icon icon-violet"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/></svg></span><div><h2>Add a folder</h2><p>Recursively monitor files in a folder.</p></div></div>
+    <div class="add-card-heading"><span class="metric-icon icon-violet"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/></svg></span><div><h2>Add a folder</h2><p>Create a baseline for this folder and its nested files.</p></div></div>
     <form action="{{ url_for('add_folder') }}" method="post" class="path-form" data-browser-action="add-folder"><label for="folder-picker">Choose a folder</label><div class="input-action"><input id="folder-picker" type="file" webkitdirectory directory multiple data-folder-picker><button class="button button-primary" type="submit">Add folder</button></div><small>Nested files are included. Empty folders cannot be read with the browser folder picker.</small><p class="browser-status" data-browser-status role="status" aria-live="polite"></p></form>
   </article>
 </section>
